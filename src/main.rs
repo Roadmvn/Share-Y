@@ -2,18 +2,21 @@
 
 #[cfg(windows)]
 mod feedback;
+mod i18n;
 mod instance;
 #[cfg(target_os = "linux")]
 mod linux_capture;
+mod settings;
 mod shortcuts;
 #[cfg(windows)]
 mod windows_capture;
 
+use i18n::text;
 #[cfg(target_os = "linux")]
 use linux_capture::capture;
 use shortcuts::Shortcuts;
 use slint::{CloseRequestResponse, ComponentHandle, Timer};
-use std::{cell::RefCell, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 #[cfg(windows)]
 use windows_capture::capture;
 
@@ -44,10 +47,17 @@ impl Panel {
             if editing == action {
                 self.invoke_edit(-1);
             } else {
-                self.message("Ce raccourci est déjà attribué à l’autre capture.", true);
+                self.message(
+                    text(
+                        "That shortcut is already used for the other capture.",
+                        "Ce raccourci est déjà attribué à l’autre capture.",
+                    ),
+                    true,
+                );
             }
             return;
         }
+        self.set_settings_open(false);
         self.set_busy(true);
         self.message("", false);
         #[cfg(windows)]
@@ -64,7 +74,13 @@ impl Panel {
                     Ok(true) => {
                         #[cfg(windows)]
                         feedback::show();
-                        panel.message("Capture copiée   ·   Ctrl + V pour coller", false);
+                        panel.message(
+                            text(
+                                "Screenshot copied   ·   Ctrl + V to paste",
+                                "Capture copiée   ·   Ctrl + V pour coller",
+                            ),
+                            false,
+                        );
                     }
                     Ok(false) if restore => panel.reveal(),
                     Ok(false) => {}
@@ -79,7 +95,19 @@ impl Panel {
     }
 }
 
-fn configure_keys(panel: &Panel) {
+fn configure_panel(panel: &Panel) -> Result<(), slint::SelectBundledTranslationError> {
+    let system_french = i18n::system_is_french();
+    let language = Language::load();
+    language.activate(system_french)?;
+    panel.set_language(language);
+    panel.set_system_language(
+        if system_french {
+            "Français"
+        } else {
+            "English"
+        }
+        .into(),
+    );
     let keys = Shortcuts::new();
     panel.update_keys(&keys);
     if let Some(warning) = keys.notice() {
@@ -89,36 +117,69 @@ fn configure_keys(panel: &Panel) {
     keys.listen(move |action| {
         let _ = weak.upgrade_in_event_loop(move |panel| panel.begin_capture(action as i32));
     });
-    let keys = RefCell::new(keys);
+    let keys = Rc::new(RefCell::new(keys));
+    let labels = keys.clone();
+    let weak = panel.as_weak();
+    panel.on_choose_language(move |choice| {
+        let Some(panel) = weak.upgrade() else { return };
+        let previous = panel.get_language();
+        panel.set_language_error("".into());
+        if previous == choice {
+            return;
+        }
+        if choice.activate(system_french).is_err() || choice.save().is_err() {
+            let _ = previous.activate(system_french);
+            panel.set_language_error(
+                text(
+                    "Could not save the language. Please try again.",
+                    "Impossible d’enregistrer la langue. Réessayez.",
+                )
+                .into(),
+            );
+            return;
+        }
+        panel.set_language(choice);
+        panel.update_keys(&labels.borrow());
+    });
+    let notices = keys.clone();
     let weak = panel.as_weak();
     panel.on_edit(move |index| {
         if let Some(panel) = weak.upgrade() {
             panel.set_editing(index);
+            panel.set_language_error("".into());
             panel.message("", false);
+            if panel.get_settings_open()
+                && let Some(warning) = notices.borrow().notice()
+            {
+                panel.message(warning, true);
+            }
         }
     });
     let weak = panel.as_weak();
-    panel.on_pressed(move |text, ctrl, alt, shift, meta| {
+    panel.on_pressed(move |input, ctrl, alt, shift, meta| {
         let Some(panel) = weak.upgrade() else {
             return false;
         };
         let index = panel.get_editing();
         if index < 0 {
-            if let Some(i) = keys.borrow().local(&text, ctrl, alt, shift, meta) {
+            if let Some(i) = keys.borrow().local(&input, ctrl, alt, shift, meta) {
                 panel.begin_capture(i as i32);
                 return true;
             }
             return false;
         }
         let mut keys = keys.borrow_mut();
-        match keys.rebind(index as usize, &text, ctrl, alt, shift, meta) {
+        match keys.rebind(index as usize, &input, ctrl, alt, shift, meta) {
             Ok(true) => {
                 panel.update_keys(&keys);
                 panel.set_editing(-1);
                 let message = if keys.is_global(index as usize) {
-                    "Raccourci enregistré"
+                    text("Shortcut saved", "Raccourci enregistré")
                 } else {
-                    "Raccourci enregistré pour la fenêtre ShareY"
+                    text(
+                        "Shortcut saved for the ShareY window",
+                        "Raccourci enregistré pour la fenêtre ShareY",
+                    )
                 };
                 panel.message(message, false);
             }
@@ -127,6 +188,7 @@ fn configure_keys(panel: &Panel) {
         }
         true
     });
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -138,7 +200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })? {
         return Ok(());
     }
-    configure_keys(&panel);
+    configure_panel(&panel)?;
     panel.on_exit(|| {
         let _ = slint::quit_event_loop();
     });
@@ -153,6 +215,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     panel.on_dismiss(move || {
         if let Some(panel) = weak.upgrade() {
             panel.invoke_edit(-1);
+            panel.set_settings_open(false);
             let _ = panel.hide();
         }
     });
@@ -160,6 +223,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     panel.window().on_close_requested(move || {
         if let Some(panel) = weak.upgrade() {
             panel.invoke_edit(-1);
+            panel.set_settings_open(false);
         }
         CloseRequestResponse::HideWindow
     });

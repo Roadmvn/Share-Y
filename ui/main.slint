@@ -1,3 +1,5 @@
+export enum Language { automatic, english, french }
+
 component HitTarget inherits FocusScope {
     in property <string> description;
     out property <bool> hovered: pointer.has-hover;
@@ -66,7 +68,7 @@ component CaptureRow inherits Rectangle {
         shortcut := Text {
             x: 9px; width: parent.width - 36px; height: 100%;
             horizontal-alignment: center; vertical-alignment: center;
-            text: editing ? "Touches…" : root.keys;
+            text: editing ? @tr("Press keys…") : root.keys;
             font-size: 12px; font-weight: 600; overflow: elide;
             color: editing ? #164dd3 : root.primary ? white : #34496c;
         }
@@ -77,8 +79,87 @@ component CaptureRow inherits Rectangle {
         }
         binding := HitTarget {
             width: 100%; height: 100%;
-            description: "Modifier le raccourci " + root.label + " (" + root.keys + ")";
+            description: @tr("Change shortcut for {} ({})", root.label, root.keys);
             activate => { root.edit(); }
+        }
+    }
+}
+
+component LanguageRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> selected;
+    callback choose();
+    height: 59px;
+    border-radius: 12px;
+    border-width: target.has-focus ? 2px : 1px;
+    border-color: target.has-focus ? #2457e6 : selected ? #83a9ff : #dce4f1;
+    background: target.down ? #deebff : selected ? #edf3ff : target.hovered ? #f5f8fc : #fff;
+    Text {
+        x: 18px; height: 100%; text: root.label; font-weight: 600; font-size: 16px;
+        vertical-alignment: center; color: root.selected ? #174bcc : #162644;
+    }
+    Text {
+        x: parent.width / 2; width: parent.width / 2 - 55px; height: 100%;
+        horizontal-alignment: right; vertical-alignment: center;
+        text: root.detail; font-size: 14px; color: #52627a;
+    }
+    Rectangle {
+        x: parent.width - 39px; width: 20px; height: 20px;
+        border-radius: 10px; border-width: root.selected ? 0px : 1px; border-color: #9cadc8;
+        if root.selected: Image { source: @image-url("check.svg"); }
+    }
+    target := HitTarget {
+        width: 100%; height: 100%;
+        accessible-role: radio-button;
+        accessible-checked: root.selected;
+        description: root.label + " " + root.detail;
+        activate => { root.choose(); }
+    }
+}
+
+component SettingsPage inherits Rectangle {
+    in property <Language> language;
+    in property <string> system-language;
+    in property <string> error;
+    callback choose(Language);
+    callback done();
+    Text {
+        y: 11px; text: @tr("Language"); color: #425571;
+        font-size: 15px; font-weight: 600;
+    }
+    LanguageRow {
+        y: 47px; label: @tr("Automatic"); detail: root.system-language;
+        selected: root.language == Language.automatic;
+        choose => { root.choose(Language.automatic); }
+    }
+    LanguageRow {
+        y: 116px; label: "English"; selected: root.language == Language.english;
+        choose => { root.choose(Language.english); }
+    }
+    LanguageRow {
+        y: 185px; label: "Français"; selected: root.language == Language.french;
+        choose => { root.choose(Language.french); }
+    }
+    Text {
+        y: 246px; width: 100%; height: 45px; text: root.error; color: #ae2636;
+        font-size: 13px; horizontal-alignment: center; vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        y: 293px; height: 53px; border-radius: 13px;
+        background: done-target.down ? #1339b8 : done-target.hovered ? #1e4ed7 : #2457e6;
+        if done-target.has-focus: Rectangle {
+            x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+            border-radius: 16px; border-color: #4478e9; border-width: 2px;
+        }
+        Text {
+            text: @tr("Done"); font-size: 16px; font-weight: 600; color: white;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+        done-target := HitTarget {
+            width: 100%; height: 100%; description: @tr("Done");
+            activate => { root.done(); }
         }
     }
 }
@@ -90,17 +171,27 @@ export component Panel inherits Window {
     in property <bool> problem;
     in property <bool> busy;
     in-out property <int> editing: -1;
+    in property <Language> language;
+    in property <string> system-language;
+    in property <string> language-error;
+    in-out property <bool> settings-open;
+    callback choose-language(Language);
     callback capture(int);
     callback edit(int);
     callback pressed(string, bool, bool, bool, bool) -> bool;
     callback dismiss();
     callback exit();
-    title: "ShareY";
+    title: settings-open ? "ShareY — " + @tr("Settings") : "ShareY";
     icon: @image-url("../assets/sharey.svg");
     width: 446px; height: 433px;
     background: #fff;
     no-frame: true;
     forward-focus: keyboard;
+    function show-settings(open: bool) {
+        keyboard.focus();
+        root.edit(-1);
+        root.settings-open = open;
+    }
     Rectangle {
         border-width: 1px; border-color: #d7e0ef;
     }
@@ -110,19 +201,39 @@ export component Panel inherits Window {
             if event.text == Key.Escape {
                 if root.editing >= 0 { root.edit(-1); }
                 else if event.modifiers.shift { root.exit(); }
+                else if root.settings-open { root.show-settings(false); }
                 else { root.dismiss(); }
                 return accept;
             }
+            if root.settings-open { return reject; }
             if !event.repeat && root.pressed(event.text, event.modifiers.control, event.modifiers.alt,
                                              event.modifiers.shift, event.modifiers.meta) { return accept; }
             reject
         }
         WindowMoveArea {
             x: 0px; y: 0px; width: parent.width; height: 63px;
-            Image { x: 23px; width: 30px; height: 30px; source: @image-url("../assets/sharey.svg"); }
+            if !root.settings-open: Image {
+                x: 23px; width: 30px; height: 30px; source: @image-url("../assets/sharey.svg");
+            }
             Text {
-                x: 63px; text: "ShareY"; font-size: 21px; font-weight: 700; color: #101b35;
+                x: 63px; text: root.settings-open ? @tr("Settings") : "ShareY";
+                font-size: 21px; font-weight: 700; color: #101b35;
                 height: 100%; vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            x: root.settings-open ? 16px : parent.width - 96px;
+            y: 12px; width: 40px; height: 40px;
+            border-radius: 10px;
+            background: gear.hovered || gear.has-focus ? #eef2fa : transparent;
+            Image {
+                width: 21px; height: 21px;
+                source: root.settings-open ? @image-url("back.svg") : @image-url("settings.svg");
+            }
+            gear := HitTarget {
+                width: 100%; height: 100%;
+                description: root.settings-open ? @tr("Back") : @tr("Settings");
+                activate => { root.show-settings(!root.settings-open); }
             }
         }
         Rectangle {
@@ -135,35 +246,46 @@ export component Panel inherits Window {
             }
             close-target := HitTarget {
                 width: 100%; height: 100%;
-                description: "Fermer la fenêtre"; activate => { root.dismiss(); }
+                description: @tr("Hide window"); activate => { root.dismiss(); }
             }
         }
-        Image {
+        if root.settings-open: SettingsPage {
+            x: 23px; y: 63px; width: parent.width - 46px; height: parent.height - 63px;
+            language: root.language;
+            system-language: root.system-language;
+            error: root.language-error;
+            choose(lang) => { root.choose-language(lang); }
+            done => { root.show-settings(false); }
+        }
+        if !root.settings-open: Image {
             source: @image-url("../assets/landscape.png");
             x: 23px; y: 63px; width: parent.width - 46px; height: 166px;
             image-fit: fill;
         }
         zone := CaptureRow {
+            visible: !root.settings-open;
             x: 23px; y: 247px; width: parent.width - 46px;
-            primary: true; label: "Capturer une zone"; keys: root.zone-keys;
+            primary: true; label: @tr("Capture a region"); keys: root.zone-keys;
             editing: root.editing == 0;
             capture => { root.capture(0); }
             edit => { keyboard.focus(); root.edit(root.editing == 0 ? -1 : 0); }
         }
         full := CaptureRow {
+            visible: !root.settings-open;
             x: 23px; y: 314px; width: parent.width - 46px;
-            label: "Plein écran"; keys: root.full-keys;
+            label: @tr("Full screen"); keys: root.full-keys;
             editing: root.editing == 1;
             capture => { root.capture(1); }
             edit => { keyboard.focus(); root.edit(root.editing == 1 ? -1 : 1); }
         }
-        Text {
+        if !root.settings-open: Text {
             x: 17px; y: 375px; width: parent.width - 34px; height: 48px;
             color: root.problem ? #ae2636 : root.editing >= 0 || root.status != "" ? #174bcc : #50607a;
             text: root.status != "" ? root.status
-                  : root.editing >= 0 ? "Tapez le nouveau raccourci   ·   Échap pour annuler"
-                  : zone.hover-edit || full.hover-edit ? "Cliquez sur les touches pour modifier le raccourci"
-                  : "Ctrl + V pour coller    ·    Aucun fichier créé";
+                  : root.editing >= 0 ? @tr("Press a new shortcut   ·   Esc to cancel")
+                  : gear.hovered || gear.has-focus ? @tr("Settings")
+                  : zone.hover-edit || full.hover-edit ? @tr("Click the keys to change the shortcut")
+                  : @tr("Ctrl + V to paste    ·    No file saved");
             font-size: 13px; wrap: word-wrap; overflow: elide;
             horizontal-alignment: center; vertical-alignment: center;
         }
@@ -179,11 +301,11 @@ export component Tray inherits SystemTrayIcon {
     callback exit();
     clicked => { root.open-panel(); }
     Menu {
-        MenuItem { title: "Ouvrir ShareY"; activated => { root.open-panel(); } }
+        MenuItem { title: @tr("Open ShareY"); activated => { root.open-panel(); } }
         MenuSeparator {}
-        MenuItem { title: "Capturer une zone"; activated => { root.capture(0); } }
-        MenuItem { title: "Plein écran"; activated => { root.capture(1); } }
+        MenuItem { title: @tr("Capture a region"); activated => { root.capture(0); } }
+        MenuItem { title: @tr("Full screen"); activated => { root.capture(1); } }
         MenuSeparator {}
-        MenuItem { title: "Quitter"; activated => { root.exit(); } }
+        MenuItem { title: @tr("Quit"); activated => { root.exit(); } }
     }
 }

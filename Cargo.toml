@@ -1,6 +1,6 @@
 [package]
 name = "sharey"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Select, copy and paste screenshots on Windows and Linux"
@@ -14,6 +14,7 @@ slint = { version = "=1.19.1", default-features = false, features = [
 ] }
 global-hotkey = "0.11"
 dirs = "6"
+sys-locale = "0.3"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

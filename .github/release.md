@@ -2,6 +2,8 @@
 
 **Capture a region or a whole screen, then paste with Ctrl + V.** ShareY keeps screenshots off disk.
 
+ShareY follows your desktop language, with English as the fallback. Click the gear to switch between **English**, **Français** and **Automatic** at any time. Your shortcuts stay the same.
+
 | Platform | Download below | How to start |
 | --- | --- | --- |
 | Windows 10/11 · x64 | `ShareY.exe` | Run the standalone app. No installer required. |

@@ -1,0 +1,51 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: ShareY\n"
+"Language: fr\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Capture a region"
+msgstr "Capturer une zone"
+
+msgid "Full screen"
+msgstr "Plein écran"
+
+msgid "Press keys…"
+msgstr "Touches…"
+
+msgid "Change shortcut for {} ({})"
+msgstr "Modifier le raccourci de {} ({})"
+
+msgid "Press a new shortcut   ·   Esc to cancel"
+msgstr "Tapez le nouveau raccourci   ·   Échap pour annuler"
+
+msgid "Click the keys to change the shortcut"
+msgstr "Cliquez sur les touches pour modifier le raccourci"
+
+msgid "Ctrl + V to paste    ·    No file saved"
+msgstr "Ctrl + V pour coller    ·    Aucun fichier créé"
+
+msgid "Hide window"
+msgstr "Masquer la fenêtre"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Automatic"
+msgstr "Automatique"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Done"
+msgstr "Terminé"
+
+msgid "Open ShareY"
+msgstr "Ouvrir ShareY"
+
+msgid "Quit"
+msgstr "Quitter"

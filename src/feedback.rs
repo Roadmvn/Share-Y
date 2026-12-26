@@ -1,4 +1,5 @@
 //! Short-lived, click-through confirmation. No notification or image history.
+use crate::i18n::text;
 use std::{
     cell::Cell,
     mem::size_of,
@@ -64,7 +65,7 @@ pub fn show() {
         let hwnd = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             class.lpszClassName,
-            w!("Capture copiée"),
+            text(w!("Screenshot copied"), w!("Capture copiée")),
             WS_POPUP,
             work.left + (work.right - work.left - width) / 2,
             work.bottom - height - scale(28),
@@ -145,7 +146,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, key: WPARAM, data: LP
                 SetBkMode(dc, TRANSPARENT as i32);
                 DrawTextW(
                     dc,
-                    w!("Capture copiée   ·   Ctrl + V"),
+                    text(
+                        w!("Screenshot copied   ·   Ctrl + V"),
+                        w!("Capture copiée   ·   Ctrl + V"),
+                    ),
                     -1,
                     &mut rect,
                     DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,

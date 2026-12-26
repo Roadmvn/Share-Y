@@ -5,7 +5,7 @@
 [![MIT license](https://img.shields.io/badge/license-MIT-17418e)](LICENSE)
 &nbsp; · &nbsp; [Français](docs/fr.md)
 
-**ShareY is a clipboard-first screenshot tool for Windows and Linux, written in Rust.** Select a region or an entire screen and paste the image straight into your chat, document or issue. ShareY never saves a screenshot to disk or uploads it.
+**ShareY copies screenshots straight to your clipboard on Windows and Linux.** Press **Ctrl + Alt + R**, drag to select a region, then paste with **Ctrl + V**. ShareY never saves an image file or uploads your capture.
 
 ## Download
 
@@ -16,6 +16,10 @@
 
 [All releases](https://github.com/Roadmvn/Share-Y/releases) · [SHA-256 checksums](https://github.com/Roadmvn/Share-Y/releases/latest/download/SHA256SUMS.txt)
 
+### Choose your language
+
+ShareY opens in French on French-language desktops and in English everywhere else. Click the gear and select **Automatic**, **English** or **Français** under **Settings → Language**. The change takes effect immediately and survives a restart. Choose **Automatic** to follow your computer’s language again.
+
 ## Keyboard shortcuts
 
 | Action | Default | What happens |
@@ -25,9 +29,9 @@
 | Cancel | <kbd>Esc</kbd> or right-click | Leave the clipboard unchanged. |
 | Paste | <kbd>Ctrl</kbd> + <kbd>V</kbd> | Paste into a message, document or image editor. |
 
-**Change a shortcut** by clicking the pencil next to it and pressing the new keys. If a combination is taken, your previous binding stays in place. The interface is in French. *Capturer une zone* selects a region and *Plein écran* captures a screen.
+**Change a shortcut** by clicking the pencil next to it and pressing the new keys. If a combination is taken, your previous shortcut stays in place. Press **Esc** to cancel the edit.
 
-Closing the panel keeps ShareY running. Open it again from the tray or launch the executable a second time. To quit, press **Shift + Esc** in the panel or choose **Quitter** in the tray menu. Use `--tray` to start in the background.
+Closing the panel keeps ShareY running. Open it again from the tray or launch the executable a second time. To quit, press **Shift + Esc** in the panel or choose **Quit** in the tray menu. Use `--tray` to start in the background.
 
 ## Platform notes
 
@@ -37,7 +41,9 @@ Closing the panel keeps ShareY running. Open it again from the tray or launch th
 
 ## What stays on your device
 
-ShareY keeps no screenshot library and uses no temporary image files. It saves only your shortcut choices in `ShareY/shortcuts.txt` under the user configuration directory. The image remains available to apps that can read the clipboard. ShareY requests exclusion from Windows clipboard history and cloud sync, and sets a privacy hint on Linux. Third-party clipboard managers may keep their own copies.
+ShareY keeps no screenshot library and uses no temporary image files. Only your preferences are saved in the `ShareY` folder under your user configuration directory. Shortcuts go in `shortcuts.txt` and your language choice goes in `language.txt`.
+
+The image remains available to apps that can read the clipboard. ShareY requests exclusion from Windows clipboard history and cloud sync, and sets a privacy hint on Linux. Third-party clipboard managers may keep their own copies.
 
 ## Build and test
 
@@ -48,7 +54,7 @@ cargo build --release --locked
 cargo test --locked
 ```
 
-The executable is in `target/release`. Run `bash tests/x11.sh target/release/sharey` on Linux to try the full shortcut-to-paste flow on a private Xvfb display. Windows desktop tests only run on disposable GitHub-hosted machines. The workflow builds and tests both platforms on pushes and pull requests. Pushing a tag that matches the Cargo version, such as `v2.0.0`, publishes the tested binaries and checksums.
+The executable is in `target/release`. Run `bash tests/x11.sh target/release/sharey` on Linux to test language changes, shortcuts and pasting on a private Xvfb display. Windows desktop tests only run on disposable GitHub-hosted machines. The workflow builds and tests both platforms on pushes and pull requests. Pushing a tag that matches the Cargo version, such as `v2.1.0`, publishes the tested binaries and checksums.
 
 ShareY is an [MIT-licensed](LICENSE) project by [Roadmvn](https://github.com/Roadmvn).
 

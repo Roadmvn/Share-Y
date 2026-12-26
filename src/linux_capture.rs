@@ -1,5 +1,6 @@
 //! Linux capture uses a private X connection or Wayland pipes. No image paths.
 
+use crate::i18n::text;
 use std::env;
 
 type CaptureResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -16,15 +17,82 @@ pub fn is_wayland() -> bool {
 }
 
 pub fn capture(region: bool) -> Result<bool, String> {
-    if is_wayland() {
-        wayland::capture(region).map_err(|e| format!("Capture Wayland impossible. {e}"))
+    let (title, result) = if is_wayland() {
+        (
+            text("Wayland capture failed.", "Capture Wayland impossible."),
+            wayland::capture(region),
+        )
     } else {
-        x11::capture(region).map_err(|e| format!("Capture X11 impossible. {e}"))
-    }
+        (
+            text("X11 capture failed.", "Capture X11 impossible."),
+            x11::capture(region),
+        )
+    };
+    result.map_err(|error| format!("{title} {}", error_message(error.as_ref())))
+}
+
+fn clipboard_unavailable() -> &'static str {
+    text(
+        "The clipboard is unavailable.",
+        "Presse-papiers indisponible.",
+    )
+}
+
+// Library diagnostics are in English even when the user selects French.
+// ShareY's own errors already contain a localized message.
+fn error_message(error: &(dyn std::error::Error + 'static)) -> String {
+    use x11rb::errors::{ConnectError, ConnectionError, ParseError, ReplyError, ReplyOrIdError};
+
+    let message = if error.is::<ConnectError>() || error.is::<ConnectionError>() {
+        text(
+            "Cannot connect to the X server.",
+            "Connexion au serveur X impossible.",
+        )
+    } else if error.is::<ReplyError>() || error.is::<ReplyOrIdError>() {
+        text(
+            "The X server could not complete the request.",
+            "Le serveur X n’a pas pu traiter la demande.",
+        )
+    } else if error.is::<ParseError>() {
+        text(
+            "Unsupported screen format.",
+            "Format d’écran non pris en charge.",
+        )
+    } else if error.is::<arboard::Error>() {
+        text(
+            "Could not copy the image to the clipboard.",
+            "Impossible de copier l’image dans le presse-papiers.",
+        )
+    } else if error.is::<png::DecodingError>() {
+        text(
+            "The PNG image is invalid or incomplete.",
+            "L’image PNG est invalide ou incomplète.",
+        )
+    } else if error.is::<std::str::Utf8Error>() {
+        text(
+            "slurp returned an invalid selection.",
+            "La zone renvoyée par slurp est invalide.",
+        )
+    } else if error.is::<wayland_client::ConnectError>()
+        || error.is::<wayland_client::globals::GlobalError>()
+    {
+        text(
+            "Cannot connect to the Wayland compositor.",
+            "Connexion au compositeur Wayland impossible.",
+        )
+    } else if error.is::<wayland_client::globals::BindError>()
+        || error.is::<wayland_client::DispatchError>()
+        || error.is::<std::io::Error>()
+    {
+        clipboard_unavailable()
+    } else {
+        return error.to_string();
+    };
+    message.to_owned()
 }
 
 mod x11 {
-    use super::CaptureResult;
+    use super::{CaptureResult, text};
     use arboard::{Clipboard, ImageData, SetExtLinux};
     use std::{borrow::Cow, sync::Mutex, thread, time::Duration};
     use x11rb::{
@@ -47,10 +115,10 @@ mod x11 {
         let (conn, index) = x11rb::connect(None)?;
         let screens = &conn.setup().roots;
         let pointer = conn.query_pointer(screens[index].root)?.reply()?;
-        let screen = screens
-            .iter()
-            .find(|s| s.root == pointer.root)
-            .ok_or("Écran du pointeur introuvable.")?;
+        let screen = screens.iter().find(|s| s.root == pointer.root).ok_or(text(
+            "Cannot find the screen under the pointer.",
+            "Écran du pointeur introuvable.",
+        ))?;
         let desktop = Rectangle {
             x: 0,
             y: 0,
@@ -63,7 +131,7 @@ mod x11 {
             .flat_map(|d| &d.visuals)
             .find(|v| v.visual_id == screen.root_visual)
             .copied()
-            .ok_or("Format de couleurs inconnu.")?;
+            .ok_or(text("Unknown color format.", "Format de couleurs inconnu."))?;
         let monitor = current_monitor(&conn, &pointer).unwrap_or(desktop);
         let (drawable, area) = if region {
             let layout = PixelLayout::from_visual_type(visual)?;
@@ -82,7 +150,7 @@ mod x11 {
         let data = rgba(&mut image, visual)?;
         let mut owner = CLIPBOARD
             .lock()
-            .map_err(|_| "Presse-papiers indisponible.")?;
+            .map_err(|_| super::clipboard_unavailable())?;
         let clipboard = match *owner {
             Some(ref mut clipboard) => clipboard,
             None => owner.insert(Clipboard::new()?),
@@ -234,7 +302,10 @@ mod x11 {
             .keysyms
             .chunks(usize::from(keys.keysyms_per_keycode))
             .position(|row| row.contains(&0xff1b))
-            .ok_or("Touche Échap indisponible.")? as u8
+            .ok_or(text(
+                "The Esc key is unavailable.",
+                "Touche Échap indisponible.",
+            ))? as u8
             + setup.min_keycode;
         conn.map_window(window)?.check()?;
         let grab = conn
@@ -250,7 +321,11 @@ mod x11 {
             )?
             .reply()?;
         if grab.status != GrabStatus::SUCCESS {
-            return Err("Souris déjà utilisée par une autre application.".into());
+            return Err(text(
+                "Another app is using the mouse.",
+                "Une autre application utilise la souris.",
+            )
+            .into());
         }
         // The key that triggered a global shortcut may still be held down.
         for attempt in 0..=20 {
@@ -267,17 +342,43 @@ mod x11 {
                 break;
             }
             if grab.status != GrabStatus::ALREADY_GRABBED || attempt == 20 {
-                return Err("Clavier déjà utilisé par une autre application.".into());
+                return Err(text(
+                    "Another app is using the keyboard.",
+                    "Une autre application utilise le clavier.",
+                )
+                .into());
             }
             thread::sleep(Duration::from_millis(25));
         }
-        // The core X font uses Latin-1.
-        let hint = b"  Faites glisser pour choisir une zone    |    \xc9chap pour annuler  ";
-        let x = monitor.x + ((i32::from(monitor.width) - hint.len() as i32 * 6) / 2).max(0) as i16;
-        conn.image_text8(window, gc, x, monitor.y + (monitor.height / 2) as i16, hint)?;
+        let hint = text(HINT_EN, HINT_FR);
+        let glyphs: Vec<_> = hint
+            .iter()
+            .map(|&byte2| Char2b { byte1: 0, byte2 })
+            .collect();
+        let width = conn
+            .query_text_extents(gc, &glyphs)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map_or(hint.len() as i32 * 6, |metrics| metrics.overall_width);
+        conn.image_text8(
+            window,
+            gc,
+            hint_x(monitor, width),
+            monitor.y + (monitor.height / 2) as i16,
+            hint,
+        )?;
         conn.flush()?;
         let area = drag(conn, window, frame, gc, border, escape)?;
         Ok(area.map(|rect| (frame, rect)))
+    }
+
+    // Core X11 ImageText8 expects Latin-1, with a single byte for É.
+    const HINT_EN: &[u8] = b"  Drag to select an area  |  Press Esc to cancel  ";
+    const HINT_FR: &[u8] = b"  Faites glisser pour choisir une zone  |  \xc9chap pour annuler  ";
+
+    fn hint_x(monitor: Rectangle, width: i32) -> i16 {
+        let offset = ((i32::from(monitor.width) - width) / 2).max(0);
+        monitor.x.saturating_add(offset as i16)
     }
 
     fn drag(
@@ -340,7 +441,8 @@ mod x11 {
                     conn.clear_area(false, window, 0, 0, 0, 0)?;
                 }
                 Event::Error(error) => {
-                    return Err(format!("Erreur X11 ({:?}).", error.error_kind).into());
+                    let label = text("X11 error", "Erreur X11");
+                    return Err(format!("{label} ({:?}).", error.error_kind).into());
                 }
                 _ => continue,
             }
@@ -365,7 +467,10 @@ mod x11 {
             .flat_map(|s| &s.depths)
             .flat_map(|d| &d.visuals)
             .find(|v| v.visual == screen.root_visual)
-            .ok_or("Écran incompatible avec XRender.")?;
+            .ok_or(text(
+                "This screen does not support XRender.",
+                "Cet écran ne prend pas en charge XRender.",
+            ))?;
         let picture = conn.generate_id()?;
         conn.render_create_picture(
             picture,
@@ -387,6 +492,24 @@ mod x11 {
     mod tests {
         use super::*;
         use x11rb::image::ScanlinePad;
+
+        #[test]
+        fn both_hints_are_centered_on_the_active_monitor() {
+            let monitor = Rectangle {
+                x: 1280,
+                y: 0,
+                width: 801,
+                height: 600,
+            };
+            for hint in [HINT_EN, HINT_FR] {
+                let width = hint.len() as i32 * 6;
+                let left = i32::from(hint_x(monitor, width) - monitor.x);
+                let right = i32::from(monitor.width) - left - width;
+                assert!(left > 0 && left.abs_diff(right) <= 1);
+            }
+            assert_eq!(hint_x(monitor, 900), monitor.x);
+            assert!(HINT_FR.windows(5).any(|s| s == b"\xc9chap"));
+        }
 
         #[test]
         fn selection_includes_edges_in_every_direction() {
@@ -468,7 +591,7 @@ mod x11 {
 }
 
 mod wayland {
-    use super::CaptureResult;
+    use super::{CaptureResult, text};
     use rustix::{
         event::{PollFd, PollFlags, Timespec, poll},
         fs::{OFlags, fcntl_getfl, fcntl_setfl},
@@ -522,7 +645,7 @@ mod wayland {
         } else {
             read("grim", &["-"])?
         }
-        .ok_or("Aucune image reçue.")?;
+        .ok_or(text("No image was received.", "Aucune image reçue."))?;
         // Reject broken or truncated data before changing clipboard ownership.
         let mut reader = png::Decoder::new(Cursor::new(&bytes)).read_info()?;
         while reader.next_row()?.is_some() {}
@@ -537,7 +660,12 @@ mod wayland {
             .args(args)
             .stdin(Stdio::null())
             .output()
-            .map_err(|_| "La commande timeout de coreutils est requise.")?;
+            .map_err(|_| {
+                text(
+                    "The timeout command from coreutils is required.",
+                    "La commande timeout de coreutils est requise.",
+                )
+            })?;
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         // Some compositors cause slurp to print a geometry warning first.
         let last_line = diagnostic.trim().lines().next_back();
@@ -549,9 +677,17 @@ mod wayland {
             {
                 Ok(None)
             }
-            Some(124 | 137) => Err("Délai de capture dépassé.".into()),
-            Some(127) => Err(format!("Installez {program} pour capturer sous Wayland.").into()),
-            _ => Err(format!("{program} ne peut pas capturer sur ce bureau.").into()),
+            Some(124 | 137) => {
+                Err(text("The capture timed out.", "Délai de capture dépassé.").into())
+            }
+            Some(127) => Err(format!("{} {program}.", text("Install", "Installez")).into()),
+            _ => {
+                let reason = text(
+                    "cannot capture this desktop.",
+                    "ne peut pas capturer ce bureau.",
+                );
+                Err(format!("{program} {reason}").into())
+            }
         }
     }
 
@@ -582,9 +718,12 @@ mod wayland {
     fn offer(conn: Connection, png: Vec<u8>) -> CaptureResult<()> {
         let (globals, mut queue) = registry_queue_init::<Owner>(&conn)?;
         let qh = queue.handle();
-        let manager: Manager = globals
-            .bind(&qh, 1..=1, ())
-            .map_err(|_| "Ce bureau ne prend pas en charge le presse-papiers wlr-data-control.")?;
+        let manager: Manager = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+            text(
+                "This desktop does not support the wlr-data-control clipboard protocol.",
+                "Ce bureau ne prend pas en charge le protocole de presse-papiers wlr-data-control.",
+            )
+        })?;
         let seat: WlSeat = globals.bind(&qh, 1..=1, ())?;
         let device = manager.get_data_device(&seat, &qh, ());
         let source = manager.create_data_source(&qh, ());
@@ -597,7 +736,11 @@ mod wayland {
         };
         queue.roundtrip(&mut owner)?;
         if !owner.active {
-            return Err("Accès au presse-papiers refusé.".into());
+            return Err(text(
+                "Clipboard access was denied.",
+                "Accès au presse-papiers refusé.",
+            )
+            .into());
         }
         thread::Builder::new()
             .name("sharey-wayland".into())

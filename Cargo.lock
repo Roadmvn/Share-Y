@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "sharey"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "arboard",
  "dirs",
@@ -3565,6 +3565,7 @@ dependencies = [
  "rustix 1.1.7",
  "slint",
  "slint-build",
+ "sys-locale",
  "tempfile",
  "wayland-client",
  "wayland-protocols-wlr",

@@ -1,5 +1,6 @@
 //! The calling UI thread is per-monitor DPI aware. The frozen bitmap, the
 //! overlay's client area and the crop all use the same physical coordinates.
+use crate::i18n::text;
 use std::{
     mem::{forget, size_of},
     ptr::{copy_nonoverlapping, null, null_mut},
@@ -25,14 +26,34 @@ use windows_sys::{
     core::w,
 };
 
-const CAPTURE_ERROR: &str = "Capture impossible. Réessayez.";
-const PICK_ERROR: &str = "Impossible d’afficher la sélection.";
-const COPY_ERROR: &str = "Copie impossible. Réessayez.";
+fn capture_error() -> String {
+    text(
+        "Couldn't capture the screen. Try again.",
+        "Capture impossible. Réessayez.",
+    )
+    .into()
+}
+
+fn pick_error() -> String {
+    text(
+        "Couldn't start area selection.",
+        "Impossible d’afficher la sélection.",
+    )
+    .into()
+}
+
+fn copy_error() -> String {
+    text(
+        "Couldn't copy the screenshot. Try again.",
+        "Copie impossible. Réessayez.",
+    )
+    .into()
+}
 
 pub fn capture(region: bool) -> Result<bool, String> {
     let mut pointer = POINT::default();
     if unsafe { GetCursorPos(&mut pointer) } == 0 {
-        return Err(CAPTURE_ERROR.into());
+        return Err(capture_error());
     }
     let bounds = if region {
         unsafe {
@@ -121,7 +142,7 @@ fn monitor(point: POINT) -> Result<(Area, u32), String> {
             ..Default::default()
         };
         if GetMonitorInfoW(handle, &mut info) == 0 {
-            return Err(CAPTURE_ERROR.into());
+            return Err(capture_error());
         }
         let (mut dpi, mut vertical) = (96, 96);
         if GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical) < 0 {
@@ -141,10 +162,10 @@ fn stride(width: i32) -> usize {
 
 fn header(area: Area) -> Result<BITMAPINFOHEADER, String> {
     if area.width <= 0 || area.height <= 0 {
-        return Err(CAPTURE_ERROR.into());
+        return Err(capture_error());
     }
     let bytes = u32::try_from(stride(area.width) * area.height as usize)
-        .map_err(|_| "L’image est trop grande.")?;
+        .map_err(|_| text("The image is too large.", "L’image est trop grande."))?;
     Ok(BITMAPINFOHEADER {
         biSize: HEADER as u32,
         biWidth: area.width,
@@ -173,7 +194,7 @@ impl Surface {
         unsafe {
             let dc = CreateCompatibleDC(null_mut());
             if dc.is_null() {
-                return Err(CAPTURE_ERROR.into());
+                return Err(capture_error());
             }
             let mut bits = null_mut();
             let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -188,7 +209,7 @@ impl Surface {
                 },
             };
             if bitmap.is_null() || bits.is_null() || SelectObject(dc, bitmap).is_null() {
-                return Err(CAPTURE_ERROR.into());
+                return Err(capture_error());
             }
             Ok(surface)
         }
@@ -201,7 +222,7 @@ impl Surface {
             DwmFlush();
             let screen = GetDC(null_mut());
             if screen.is_null() {
-                return Err(CAPTURE_ERROR.into());
+                return Err(capture_error());
             }
             let ok = BitBlt(
                 image.dc,
@@ -216,7 +237,7 @@ impl Surface {
             );
             ReleaseDC(null_mut(), screen);
             if ok == 0 {
-                return Err(CAPTURE_ERROR.into());
+                return Err(capture_error());
             }
         }
         Ok(image)
@@ -234,7 +255,7 @@ impl Surface {
             if FillRect(shade.dc, &self.area.rect(0), GetStockObject(DC_BRUSH)) == 0
                 || GdiAlphaBlend(shade.dc, 0, 0, w, h, self.dc, 0, 0, w, h, blend) == 0
             {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
         }
         Ok(shade)
@@ -247,7 +268,7 @@ impl Surface {
             || crop.x > self.area.width - crop.width
             || crop.y > self.area.height - crop.height
         {
-            return Err(COPY_ERROR.into());
+            return Err(copy_error());
         }
         let block = Block::new(CF_DIB.into(), HEADER + info.biSizeImage as usize)?;
         let first = (self.area.height - crop.y - crop.height) as usize;
@@ -255,7 +276,7 @@ impl Surface {
         unsafe {
             // Synchronize GDI's batched writes before accessing the DIB section.
             if GdiFlush() == 0 {
-                return Err(CAPTURE_ERROR.into());
+                return Err(capture_error());
             }
             let locked = Locked::new(block.data)?;
             locked.0.cast::<BITMAPINFOHEADER>().write(info);
@@ -294,7 +315,7 @@ impl Locked {
     fn new(data: HGLOBAL) -> Result<Self, String> {
         let ptr = unsafe { GlobalLock(data) };
         if ptr.is_null() {
-            return Err(COPY_ERROR.into());
+            return Err(copy_error());
         }
         Ok(Self(ptr.cast(), data))
     }
@@ -316,11 +337,11 @@ struct Block {
 impl Block {
     fn new(format: u32, size: usize) -> Result<Self, String> {
         if format == 0 {
-            return Err(COPY_ERROR.into());
+            return Err(copy_error());
         }
         let data = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size) };
         if data.is_null() {
-            return Err(COPY_ERROR.into());
+            return Err(copy_error());
         }
         Ok(Self { format, data })
     }
@@ -331,7 +352,7 @@ impl Block {
 
     fn publish(self) -> Result<(), String> {
         if unsafe { SetClipboardData(self.format, self.data) }.is_null() {
-            return Err(COPY_ERROR.into());
+            return Err(copy_error());
         }
         forget(self); // The clipboard now owns this allocation.
         Ok(())
@@ -358,7 +379,11 @@ impl Clipboard {
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        Err("Le presse-papiers est occupé. Réessayez.".into())
+        Err(text(
+            "The clipboard is busy. Try again.",
+            "Le presse-papiers est occupé. Réessayez.",
+        )
+        .into())
     }
 }
 
@@ -381,7 +406,7 @@ fn copy_to_clipboard(owner: HWND, image: &Surface, crop: Area) -> Result<(), Str
     ];
     let _clipboard = Clipboard::open(owner)?;
     if unsafe { EmptyClipboard() } == 0 {
-        return Err(COPY_ERROR.into());
+        return Err(copy_error());
     }
     for block in payload {
         block.publish()?;
@@ -429,12 +454,15 @@ impl Window {
                 ..Default::default()
             };
             if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class.lpszClassName,
-                w!("ShareY — Sélectionner une zone"),
+                text(
+                    w!("ShareY — Select an area"),
+                    w!("ShareY — Sélectionner une zone"),
+                ),
                 WS_POPUP,
                 bounds.x,
                 bounds.y,
@@ -446,7 +474,7 @@ impl Window {
                 null(),
             );
             if hwnd.is_null() {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
             // Avoid a transition that would briefly expose or retain the overlay.
             let disabled = 1i32;
@@ -536,7 +564,7 @@ impl Badge {
             )
         };
         if font.is_null() {
-            return Err(PICK_ERROR.into());
+            return Err(pick_error());
         }
         Ok(Self {
             screen,
@@ -551,7 +579,11 @@ impl Badge {
         let caption = match selection {
             Some(s) => format!("{} × {} px", s.width, s.height),
             None if drag => "0 × 0 px".into(),
-            None => "Glissez pour sélectionner   ·   Échap pour annuler".into(),
+            None => text(
+                "Drag to select   ·   Esc to cancel",
+                "Glissez pour sélectionner   ·   Échap pour annuler",
+            )
+            .into(),
         };
         self.text.clear();
         self.text.extend(caption.encode_utf16());
@@ -669,15 +701,15 @@ impl<'a> Picker<'a> {
                 SWP_SHOWWINDOW,
             ) == 0
             {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
             SetForegroundWindow(hwnd);
             SetFocus(hwnd);
             if IsWindowVisible(hwnd) == 0 || GetForegroundWindow() != hwnd {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
             if InvalidateRect(hwnd, null(), 0) == 0 {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
         }
         let result = self.run(hwnd);
@@ -695,7 +727,7 @@ impl<'a> Picker<'a> {
         let mut msg = MSG::default();
         loop {
             match unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } {
-                -1 => return Err(PICK_ERROR.into()),
+                -1 => return Err(pick_error()),
                 0 => {
                     unsafe {
                         PostQuitMessage(msg.wParam as i32);
@@ -724,7 +756,7 @@ impl<'a> Picker<'a> {
                         SetCapture(hwnd);
                     }
                     if unsafe { GetCapture() } != hwnd {
-                        return Err(PICK_ERROR.into());
+                        return Err(pick_error());
                     }
                     anchor = Some(p);
                     self.update(hwnd, msg.pt, anchor)?;
@@ -746,7 +778,7 @@ impl<'a> Picker<'a> {
                     let mut ps = PAINTSTRUCT::default();
                     let dc = unsafe { BeginPaint(hwnd, &mut ps) };
                     if dc.is_null() {
-                        return Err(PICK_ERROR.into());
+                        return Err(pick_error());
                     }
                     let result = self.paint(dc, Area::from_rect(ps.rcPaint));
                     unsafe {
@@ -805,11 +837,11 @@ impl<'a> Picker<'a> {
             )
         };
         if blit(self.shade.dc, clip) == 0 {
-            return Err(PICK_ERROR.into());
+            return Err(pick_error());
         }
         if let Some(area) = self.selection {
             if blit(self.frozen.dc, area) == 0 {
-                return Err(PICK_ERROR.into());
+                return Err(pick_error());
             }
             unsafe {
                 SetDCBrushColor(dc, 0xf26124);

@@ -50,6 +50,7 @@ jobs:
             ~/.cargo/git
             target/release
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-${{ runner.os }}-
       - name: Build the native application
         run: cargo build --release --locked
       - name: Unit tests
@@ -60,12 +61,12 @@ jobs:
         with:
           path: *rust-paths
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-      - name: Windows screen capture, shortcuts and cross-process paste
+      - name: Windows language settings, shortcuts and cross-process paste
         if: runner.os == 'Windows'
         env:
           SHAREY_TEST_CLIPBOARD: '1'
         run: cargo test --release --locked --no-fail-fast -- --ignored --test-threads=1 --nocapture
-      - name: Linux keyboard and clipboard on a virtual display
+      - name: Linux language settings, keyboard and clipboard on a virtual display
         if: runner.os == 'Linux'
         run: timeout 60 bash tests/x11.sh target/release/sharey
       - name: Package Windows
@@ -110,6 +111,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum ShareY.exe ShareY-linux-x86_64.tar.gz > SHA256SUMS.txt
+          sed "s|/main/docs/|/$GITHUB_REF_NAME/docs/|g;s|/Share-Y#readme|/Share-Y/tree/$GITHUB_REF_NAME#readme|g" ../.github/release.md > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "ShareY $GITHUB_REF_NAME" \
-            --notes-file ../.github/release.md --generate-notes \
+            --notes-file notes.md --generate-notes \
             ShareY.exe ShareY-linux-x86_64.tar.gz SHA256SUMS.txt

@@ -47,9 +47,30 @@ quit_sharey() {
     wait "$pid"
     trap - EXIT
 }
+expect_title() {
+    for _ in {1..50}; do
+        if [[ $(xdotool getwindowname "$id") == "$1" ]]; then return 0; fi
+        sleep 0.05
+    done
+    echo "Expected window title $1, got $(xdotool getwindowname "$id")" >&2
+    exit 1
+}
+click() {
+    xdotool mousemove --window "$id" "$1" "$2" click 1
+}
 
+export LANGUAGE=fr_CA:en
 start_sharey "$1"
 config="$XDG_CONFIG_HOME/ShareY/shortcuts.txt"
+language="$XDG_CONFIG_HOME/ShareY/language.txt"
+click 370 32
+expect_title 'ShareY — Paramètres'
+[[ ! -e "$language" ]]
+click 200 210
+expect_title 'ShareY — Settings'
+grep -qx en "$language"
+click 220 385
+expect_title 'ShareY'
 xdotool mousemove --window "$id" 352 274 click 1
 xdotool key ctrl+alt+p
 sleep 0.2
@@ -81,7 +102,17 @@ sleep 0.25
 grep -q '^screen=F8$' "$config"
 quit_sharey
 
+export LANGUAGE=fr_FR
 start_sharey "$1"
+click 370 32
+expect_title 'ShareY — Settings' # The override survives a restart.
+click 200 275
+expect_title 'ShareY — Paramètres'
+grep -qx fr "$language"
+xdotool key Escape
+expect_title 'ShareY'
+grep -q '^zone=.*KeyK$' "$config"
+grep -qx 'screen=F8' "$config"
 xdotool key ctrl+shift+k
 sleep 0.5
 xdotool mousemove 10 20 mousedown 1 mousemove 160 140 mouseup 1
@@ -93,4 +124,15 @@ xdotool key 74
 check_size 0000032000000258
 timeout 5 "$1"
 quit_sharey
-echo 'Shortcut conflict, edit, fullscreen, both drags, paste, cancellation and restart passed on Xvfb.'
+
+export LANGUAGE=de_DE
+start_sharey "$1"
+click 370 32
+expect_title 'ShareY — Paramètres'
+click 200 139
+expect_title 'ShareY — Settings' # Unsupported system languages fall back to English.
+grep -qx auto "$language"
+click 36 32
+expect_title 'ShareY'
+quit_sharey
+echo 'Language detection, live changes, restart, shortcuts, fullscreen, both drags, paste and cancellation passed on Xvfb.'
