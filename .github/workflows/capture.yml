@@ -1,0 +1,115 @@
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows
+          - os: ubuntu-24.04
+            platform: Linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libxdo-dev libxi6 libxcursor1 libxrandr2 \
+            xvfb xauth xclip xdotool fonts-dejavu-core
+      - name: Check formatting and toolchain
+        run: |
+          rustc --version
+          cargo fmt --check
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: rust-cache
+        with:
+          path: &rust-paths |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Build the native application
+        run: cargo build --release --locked
+      - name: Unit tests
+        run: cargo test --release --locked
+      - name: Cache dependencies for subsequent builds
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: *rust-paths
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Windows screen capture, shortcuts and cross-process paste
+        if: runner.os == 'Windows'
+        env:
+          SHAREY_TEST_CLIPBOARD: '1'
+        run: cargo test --release --locked --no-fail-fast -- --ignored --test-threads=1 --nocapture
+      - name: Linux keyboard and clipboard on a virtual display
+        if: runner.os == 'Linux'
+        run: timeout 60 bash tests/x11.sh target/release/sharey
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item -LiteralPath target/release/sharey.exe -Destination dist/ShareY.exe
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir dist
+          tar -czf dist/ShareY-linux-x86_64.tar.gz LICENSE -C target/release sharey
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ShareY-${{ matrix.platform }}-x64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish version
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check version against Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ShareY-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the two verified builds and checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum ShareY.exe ShareY-linux-x86_64.tar.gz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ShareY $GITHUB_REF_NAME" \
+            --notes-file ../.github/release.md --generate-notes \
+            ShareY.exe ShareY-linux-x86_64.tar.gz SHA256SUMS.txt
